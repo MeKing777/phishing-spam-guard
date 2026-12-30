@@ -24,6 +24,7 @@ browser_extension/store/build/
 !browser_extension/store/Alerter-*-Store.zip
 !browser_extension/store/Alerter-*-Store-*.zip
 data/training_sources/
+data/alerter_activity.sqlite3
 models/
 *.csproj.user
 desktop_browser/node_modules/

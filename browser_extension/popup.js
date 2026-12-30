@@ -7,9 +7,32 @@ const checkButton = document.getElementById("check");
 const emailButton = document.getElementById("scan-email");
 const screenButton = document.getElementById("scan-screen");
 const screenHelp = document.getElementById("scan-help");
+const hideOverlayButton = document.getElementById("hide-overlay");
+const siteRuleStatus = document.getElementById("site-rule-status");
+const clearSiteRulesButton = document.getElementById("clear-site-rules");
 const adBlockerButton = document.getElementById("ad-blocker");
+const popupProtectionButton = document.getElementById("popup-protection");
+const activityDashboardButton = document.getElementById("activity-dashboard");
 const mailHosts = new Set(["mail.google.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com"]);
 let activeTab;
+let activeHost = "";
+
+async function updateSiteRuleStatus() {
+  if (!activeHost) {
+    siteRuleStatus.textContent = "Site rules are available on regular websites.";
+    clearSiteRulesButton.disabled = true;
+    return;
+  }
+  try {
+    const saved = await chrome.storage.local.get("alerterSiteOverlayRules");
+    const rules = saved?.alerterSiteOverlayRules?.[activeHost] || [];
+    siteRuleStatus.textContent = `${rules.length} saved overlay rule${rules.length === 1 ? "" : "s"} for ${activeHost}`;
+    clearSiteRulesButton.disabled = rules.length === 0;
+  } catch {
+    siteRuleStatus.textContent = "Could not read saved site rules.";
+    clearSiteRulesButton.disabled = true;
+  }
+}
 
 chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
   activeTab = tabs?.[0];
@@ -21,11 +44,14 @@ chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
     return;
   }
   screenButton.disabled = false;
+  hideOverlayButton.disabled = !activeTab?.id;
   pageUrl.textContent = activeUrl;
   try {
     const host = new URL(activeUrl).hostname.toLowerCase();
+    activeHost = host;
     emailButton.disabled = !mailHosts.has(host);
     emailButton.textContent = host === "mail.google.com" ? "Rescan visible emails" : "Rescan open email";
+    void updateSiteRuleStatus();
   }
   catch { emailButton.disabled = true; }
 });
@@ -197,6 +223,20 @@ async function updateAdBlockerStatus() {
   }
 }
 
+async function updatePopupProtectionStatus() {
+  popupProtectionButton.disabled = true;
+  try {
+    const response = await chrome.runtime.sendMessage({ type: "popup-protection-status" });
+    if (!response?.ok) throw new Error(response?.error || "Could not read pop-up protection status.");
+    popupProtectionButton.setAttribute("aria-checked", String(response.enabled));
+  } catch (error) {
+    popupProtectionButton.setAttribute("aria-checked", "false");
+    popupProtectionButton.title = error.message;
+  } finally {
+    popupProtectionButton.disabled = false;
+  }
+}
+
 async function updateServiceStatus() {
   try {
     const status = await runLocalCheck("checker-status");
@@ -249,6 +289,63 @@ adBlockerButton.addEventListener("click", async () => {
     notice.textContent = error.message || "Could not update ad-blocking settings.";
   } finally {
     adBlockerButton.disabled = false;
+  }
+});
+
+popupProtectionButton.addEventListener("click", async () => {
+  const enabled = popupProtectionButton.getAttribute("aria-checked") !== "true";
+  popupProtectionButton.disabled = true;
+  try {
+    const response = await chrome.runtime.sendMessage({ type: "set-popup-protection", enabled });
+    if (!response?.ok) throw new Error(response?.error || "Could not update pop-up protection.");
+    popupProtectionButton.setAttribute("aria-checked", String(response.enabled));
+    popupProtectionButton.title = "Stop deceptive pop-ups and click redirects";
+  } catch (error) {
+    notice.classList.add("error");
+    notice.textContent = error.message || "Could not update pop-up protection.";
+  } finally {
+    popupProtectionButton.disabled = false;
+  }
+});
+
+activityDashboardButton.addEventListener("click", async () => {
+  try {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") });
+  } catch (error) {
+    notice.classList.add("error");
+    notice.textContent = error.message || "Could not open the activity dashboard.";
+  }
+});
+
+hideOverlayButton.addEventListener("click", async () => {
+  if (!activeTab?.id) return;
+  hideOverlayButton.disabled = true;
+  try {
+    const response = await chrome.tabs.sendMessage(activeTab.id, { type: "pick-page-overlay" });
+    if (!response?.ok) throw new Error("Open a regular webpage before choosing an overlay.");
+  } catch (error) {
+    notice.classList.add("error");
+    notice.textContent = error.message || "Could not start overlay selection on this page.";
+  } finally {
+    hideOverlayButton.disabled = false;
+  }
+});
+
+clearSiteRulesButton.addEventListener("click", async () => {
+  if (!activeHost) return;
+  clearSiteRulesButton.disabled = true;
+  try {
+    const saved = await chrome.storage.local.get("alerterSiteOverlayRules");
+    const rules = { ...(saved?.alerterSiteOverlayRules || {}) };
+    delete rules[activeHost];
+    await chrome.storage.local.set({ alerterSiteOverlayRules: rules });
+    if (activeTab?.id) {
+      await chrome.tabs.sendMessage(activeTab.id, { type: "clear-site-overlay-rules" }).catch(() => {});
+    }
+    siteRuleStatus.textContent = `Saved overlay rules cleared for ${activeHost}`;
+  } catch (error) {
+    siteRuleStatus.textContent = error.message || "Could not clear saved site rules.";
+    clearSiteRulesButton.disabled = false;
   }
 });
 
@@ -310,3 +407,4 @@ emailButton.addEventListener("click", async () => {
 
 void updateServiceStatus();
 void updateAdBlockerStatus();
+void updatePopupProtectionStatus();

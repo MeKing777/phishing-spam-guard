@@ -1,5 +1,8 @@
 const LOCAL_API = "http://127.0.0.1:8766";
-if (typeof importScripts === "function") importScripts("threat-intel.js");
+if (typeof importScripts === "function") importScripts("threat-intel.js", "site-scope.js", "navigation-background.js");
+self.AlerterLocalActivitySink = (counts, site) => {
+  return Object.keys(counts).length ? sendToLocal("/activity", { counts, site }) : Promise.resolve({ status: "ok" });
+};
 
 async function sendToLocal(path, payload) {
   const isHealthCheck = path === "/health";
@@ -95,6 +98,8 @@ async function addThreatIntelToResponse(result) {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
+  const navigationResponse = handleNavigationGuardMessage(message, sender, sendResponse);
+  if (navigationResponse !== undefined) return navigationResponse;
   if (message?.type === "notify-threat") return notifyThreat(message, sendResponse);
   if (message?.type === "ad-blocker-status") {
     chrome.declarativeNetRequest.getEnabledRulesets()
@@ -128,7 +133,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   sendToLocal(...route)
     .then(addThreatIntelToResponse)
-    .then((result) => sendResponse({ ok: true, result }))
+    .then((result) => {
+      recordAnalysisActivity(message.type, result, sender?.tab?.url || "");
+      sendResponse({ ok: true, result });
+    })
     .catch((error) => sendResponse({ ok: false, error: error.message || "The local checker is unavailable." }));
   return true;
 });

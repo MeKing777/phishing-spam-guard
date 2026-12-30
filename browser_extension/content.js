@@ -20,7 +20,9 @@
   const inboxPreviewRows = new Map();
   const notifiedInboxEmails = new Set();
   let adProtectionEnabled = false;
-  const adCosmeticStyleText = `
+  let popupProtectionEnabled = true;
+  const hiddenAdSlots = new WeakSet();
+  const adSlotSelector = `
     [data-ad-slot],[data-adunit],[data-ad-container],[data-advertisement],
     [data-google-query-id],ins.adsbygoogle,.adsbygoogle,.ad-slot,.ad-banner,
     .advertisement-banner,.sponsored-ad,[id^="google_ads_iframe"],
@@ -29,10 +31,33 @@
     [id*="advertisement" i],[class*="advertisement" i],[aria-label*="advertisement" i],
     iframe[src*="doubleclick.net" i],iframe[src*="googlesyndication.com" i],
     iframe[src*="adnxs.com" i],iframe[src*="taboola.com" i],
-    iframe[src*="outbrain.com" i],iframe[src*="criteo.com" i]{
+    iframe[src*="outbrain.com" i],iframe[src*="criteo.com" i]`;
+  const adCosmeticStyleText = `${adSlotSelector}{
       display:none!important;visibility:hidden!important;pointer-events:none!important
+    }`;
+
+  function countRecognizedAdSlots(root = document, includeDescendants = true) {
+    if (!adProtectionEnabled) return;
+    const candidates = [];
+    try {
+      if (root instanceof Element && root.matches(adSlotSelector)) candidates.push(root);
+      if (includeDescendants && root.querySelectorAll) candidates.push(...root.querySelectorAll(adSlotSelector));
+    } catch { return; }
+    let count = 0;
+    for (const element of candidates) {
+      if (hiddenAdSlots.has(element)) continue;
+      let nested = false;
+      for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        if (parent.matches(adSlotSelector)) { nested = true; break; }
+      }
+      if (nested) continue;
+      hiddenAdSlots.add(element);
+      count += 1;
     }
-  `;
+    if (count) {
+      chrome.runtime.sendMessage({ type: "record-activity", kind: "ad_slots_hidden", count }).catch(() => {});
+    }
+  }
 
   function setAdProtection(enabled) {
     adProtectionEnabled = enabled === true;
@@ -45,6 +70,7 @@
     } else if (!adProtectionEnabled) {
       existing?.remove();
     }
+    if (adProtectionEnabled) countRecognizedAdSlots();
     window.dispatchEvent(new CustomEvent("alerter:set-ad-protection", { detail: adProtectionEnabled }));
   }
 
@@ -52,6 +78,46 @@
     chrome.runtime.sendMessage({ type: "ad-blocker-status" })
       .then((response) => { if (response?.ok) setAdProtection(response.enabled); })
       .catch(() => setAdProtection(false));
+  }
+
+  function setPopupProtection(enabled) {
+    popupProtectionEnabled = enabled === true;
+    window.dispatchEvent(new CustomEvent("alerter:set-popup-protection", { detail: popupProtectionEnabled }));
+  }
+
+  function loadPopupProtectionState() {
+    chrome.runtime.sendMessage({ type: "popup-protection-status" })
+      .then((response) => { if (response?.ok) setPopupProtection(response.enabled); })
+      .catch(() => {});
+  }
+
+  function loadRedirectGuardStatus() {
+    if (window !== window.top) return;
+    chrome.runtime.sendMessage({ type: "redirect-guard-state" })
+      .then((response) => {
+        const blocked = response?.blocked;
+        if (!response?.ok || !response.enabled || !blocked?.url || window.__alerterRedirectNoticeAt === blocked.at) return;
+        window.__alerterRedirectNoticeAt = blocked.at;
+        let destination = "another website";
+        try { destination = new URL(blocked.url).origin; } catch {}
+        const card = showNotice(
+          "link",
+          "Stopped a click redirect",
+          `A non-link click tried to send this page to ${destination}.`,
+          ["The page was returned to its previous address."],
+          [
+            { label: "Stay here", run: () => removeBadge("link") },
+            { label: "Open once", primary: true, run: async () => {
+              const result = await chrome.runtime.sendMessage({ type: "allow-blocked-navigation", url: blocked.url });
+              if (result?.ok) removeBadge("link");
+              else showNotice("link", "Could not open that destination", result?.error || "Try again from the extension panel.");
+            } },
+          ],
+          "high",
+        );
+        card.setAttribute("role", "alertdialog");
+      })
+      .catch(() => {});
   }
 
   function makeBadge(kind) {
@@ -541,10 +607,283 @@
     setTimeout(() => banner.remove(), 5000);
   }
 
+  const siteOverlayRulesKey = "alerterSiteOverlayRules";
+  let activeSiteOverlaySelectors = [];
+
+  function looksLikeSecurityChallenge(element) {
+    const text = String(element?.innerText || element?.textContent || "").slice(0, 8000).toLowerCase();
+    if (/captcha|recaptcha|hcaptcha|turnstile|i['’]?m not a robot|verify (?:that )?you are human|checking the security of (?:your )?connection|security check|human verification|verify you are not a bot/.test(text)) return true;
+    const frames = [];
+    if (element instanceof HTMLIFrameElement) frames.push(element);
+    if (element?.querySelectorAll) frames.push(...element.querySelectorAll("iframe[src]"));
+    return frames.some((frame) => /recaptcha|hcaptcha|challenges\.cloudflare\.com|turnstile/i.test(frame.src || ""));
+  }
+
+  function uniqueSelectorFor(element) {
+    if (!(element instanceof Element)) return null;
+    const segments = [];
+    for (let node = element, depth = 0; node && node !== document.documentElement && depth < 7; node = node.parentElement, depth += 1) {
+      let segment = node.localName;
+      if (node.id) {
+        segment += `#${CSS.escape(node.id)}`;
+      } else {
+        const classes = [...node.classList].filter(Boolean).slice(0, 3);
+        if (classes.length) segment += classes.map((name) => `.${CSS.escape(name)}`).join("");
+        const siblings = node.parentElement
+          ? [...node.parentElement.children].filter((sibling) => sibling.localName === node.localName)
+          : [];
+        if (siblings.length > 1) segment += `:nth-of-type(${siblings.indexOf(node) + 1})`;
+      }
+      segments.unshift(segment);
+      const selector = segments.join(" > ");
+      try {
+        const matches = document.querySelectorAll(selector);
+        if (matches.length === 1 && matches[0] === element) return selector;
+      } catch {}
+      if (node.id) break;
+    }
+    return null;
+  }
+
+  async function saveSiteOverlayRule(selector) {
+    const host = location.hostname.toLowerCase();
+    const saved = await chrome.storage.local.get(siteOverlayRulesKey);
+    const rules = { ...(saved?.[siteOverlayRulesKey] || {}) };
+    const current = Array.isArray(rules[host]) ? rules[host] : [];
+    if (current.includes(selector)) return false;
+    if (current.length >= 20) throw new Error("This site already has 20 saved overlay rules. Clear some from the Alerter popup first.");
+    rules[host] = [...current, selector];
+    await chrome.storage.local.set({ [siteOverlayRulesKey]: rules });
+    return true;
+  }
+
+  async function removeSiteOverlayRule(selector) {
+    const host = location.hostname.toLowerCase();
+    const saved = await chrome.storage.local.get(siteOverlayRulesKey);
+    const rules = { ...(saved?.[siteOverlayRulesKey] || {}) };
+    const current = Array.isArray(rules[host]) ? rules[host] : [];
+    rules[host] = current.filter((item) => item !== selector);
+    if (!rules[host].length) delete rules[host];
+    await chrome.storage.local.set({ [siteOverlayRulesKey]: rules });
+  }
+
+  function setSiteOverlayRuleStyle(selectors) {
+    activeSiteOverlaySelectors = [...new Set(selectors.filter((selector) => typeof selector === "string" && selector.length <= 1000))];
+    let style = document.getElementById("__alerterSiteOverlayRules");
+    if (!activeSiteOverlaySelectors.length) {
+      style?.remove();
+      return;
+    }
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "__alerterSiteOverlayRules";
+      (document.head || document.documentElement)?.append(style);
+    }
+    style.textContent = activeSiteOverlaySelectors.map((selector) => `${selector}{display:none!important;visibility:hidden!important;pointer-events:none!important}`).join("\n");
+  }
+
+  async function loadSiteOverlayRules() {
+    if (window !== window.top) return;
+    try {
+      const saved = await chrome.storage.local.get(siteOverlayRulesKey);
+      const rules = saved?.[siteOverlayRulesKey]?.[location.hostname.toLowerCase()];
+      if (!Array.isArray(rules) || !rules.length) {
+        setSiteOverlayRuleStyle([]);
+        return;
+      }
+      const safeSelectors = [];
+      let hiddenCount = 0;
+      let skippedChallenges = 0;
+      for (const selector of rules) {
+        if (typeof selector !== "string" || selector.length > 1000) continue;
+        try {
+          const matches = [...document.querySelectorAll(selector)];
+          if (matches.some(looksLikeSecurityChallenge)) {
+            skippedChallenges += 1;
+            continue;
+          }
+          safeSelectors.push(selector);
+          hiddenCount += matches.length;
+        } catch {}
+      }
+      setSiteOverlayRuleStyle(safeSelectors);
+      if (hiddenCount) chrome.runtime.sendMessage({ type: "record-activity", kind: "overlays_hidden", count: hiddenCount }).catch(() => {});
+      if (skippedChallenges && !window.__alerterSkippedChallengeRuleNotice) {
+        window.__alerterSkippedChallengeRuleNotice = true;
+        showNotice("link", "Saved block paused for a security check", "A saved site rule matched a CAPTCHA or verification panel, so Alerter left it visible.", [], [], "review");
+      }
+    } catch {}
+  }
+
+  function overlayCandidateFrom(target) {
+    let node = target instanceof Element ? target : null;
+    const viewportArea = Math.max(1, window.innerWidth * window.innerHeight);
+    for (let depth = 0; node && depth < 12 && node !== document.body && node !== document.documentElement; depth += 1, node = node.parentElement) {
+      if (node.id?.startsWith("__alerter")) return null;
+      const isDialog = node.getAttribute("role") === "dialog" || node.getAttribute("aria-modal") === "true";
+      const rect = node.getBoundingClientRect();
+      const area = Math.max(0, rect.width) * Math.max(0, rect.height);
+      if (!isDialog && area < viewportArea * 0.08) continue;
+      const style = getComputedStyle(node);
+      if (isDialog
+        || style.position === "fixed" || ((style.position === "absolute" || style.position === "sticky") && Number(style.zIndex) > 5)) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  function startOverlayPicker() {
+    if (window !== window.top) return false;
+    if (document.getElementById("__alerter-overlay-picker")) return true;
+    const banner = document.createElement("div");
+    banner.id = "__alerter-overlay-picker";
+    banner.setAttribute("role", "dialog");
+    banner.setAttribute("aria-label", "Choose an overlay to hide");
+    banner.style.cssText = "position:fixed;z-index:2147483647;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;max-width:calc(100vw - 24px);padding:10px 12px;border:2px solid #111;border-radius:10px;background:#fff4bd;color:#111;font:700 12px/1.35 system-ui,sans-serif;box-shadow:0 4px 18px #0005";
+    const label = document.createElement("span");
+    label.textContent = "Click an overlay to select it · Esc to cancel";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    cancel.style.cssText = "padding:5px 9px;border:1px solid #111;border-radius:7px;background:#fff;color:#111;font:700 11px system-ui,sans-serif;cursor:pointer";
+    const hideOnce = document.createElement("button");
+    hideOnce.type = "button";
+    hideOnce.textContent = "Hide once";
+    hideOnce.hidden = true;
+    hideOnce.style.cssText = "padding:5px 9px;border:1px solid #111;border-radius:7px;background:#fff;color:#111;font:700 11px system-ui,sans-serif;cursor:pointer";
+    const saveRule = document.createElement("button");
+    saveRule.type = "button";
+    saveRule.textContent = "Save for this site";
+    saveRule.hidden = true;
+    saveRule.style.cssText = "padding:5px 9px;border:1px solid #111;border-radius:7px;background:#27834a;color:#fff;font:700 11px system-ui,sans-serif;cursor:pointer";
+    banner.append(label, hideOnce, saveRule, cancel);
+    (document.body || document.documentElement).append(banner);
+
+    let highlighted = null;
+    let previousOutline = "";
+    let chosen = null;
+    let originalStyle = null;
+    let chosenIsChallenge = false;
+    let chosenSelector = null;
+    const clearHighlight = () => {
+      if (highlighted) highlighted.style.outline = previousOutline;
+      highlighted = null;
+    };
+    const stop = () => {
+      clearHighlight();
+      banner.remove();
+      document.removeEventListener("mousemove", onMove, true);
+      document.removeEventListener("click", onClick, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+    const onMove = (event) => {
+      if (chosen) return;
+      if (banner.contains(event.target)) return;
+      const next = overlayCandidateFrom(event.target);
+      if (next === highlighted) return;
+      clearHighlight();
+      if (!next) return;
+      highlighted = next;
+      previousOutline = next.style.outline;
+      next.style.outline = "3px solid #e43f4f";
+    };
+    const onClick = (event) => {
+      if (banner.contains(event.target)) return;
+      if (chosen) return;
+      const target = overlayCandidateFrom(event.target);
+      if (!target) {
+        label.textContent = "Couldn’t identify an overlay there; try its outer panel or press Esc";
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      clearHighlight();
+      chosen = target;
+      originalStyle = target.getAttribute("style");
+      chosenIsChallenge = looksLikeSecurityChallenge(target);
+      chosenSelector = uniqueSelectorFor(target);
+      hideOnce.hidden = false;
+      saveRule.hidden = false;
+      saveRule.disabled = chosenIsChallenge || !chosenSelector;
+      label.textContent = chosenIsChallenge
+        ? "Security verification detected. Hide once only; saving an ad rule is disabled."
+        : !chosenSelector
+          ? "Can hide once, but this element has no stable unique selector to save."
+          : "Selected. Hide once or save this exact element for this host.";
+    };
+    const onKey = (event) => { if (event.key === "Escape") stop(); };
+    const finishHide = (savedForSite) => {
+      if (!chosen) return;
+      const target = chosen;
+      const styleBefore = originalStyle;
+      const selector = chosenSelector;
+      stop();
+      if (savedForSite && selector) {
+        setSiteOverlayRuleStyle([...activeSiteOverlaySelectors, selector]);
+      } else {
+        target.style.setProperty("display", "none", "important");
+      }
+      chrome.runtime.sendMessage({ type: "record-activity", kind: "overlays_hidden" }).catch(() => {});
+      const explanation = chosenIsChallenge
+        ? "This looks like a site verification panel. Hiding it only covers the panel; it does not complete the check."
+        : savedForSite
+          ? `Alerter will hide this matching element on future visits to ${location.hostname}. Clear saved site rules from the extension popup. If the site changes, review the rule.`
+          : "This hide lasts until the page reloads.";
+      const noticeCard = showNotice(
+        "link",
+        savedForSite ? "Site-specific block saved" : "Overlay hidden on this page",
+        explanation,
+        [],
+        [{ label: "Undo", primary: true, run: () => {
+          if (savedForSite && selector) {
+            void removeSiteOverlayRule(selector).then(() => loadSiteOverlayRules()).catch(() => {});
+          } else if (styleBefore === null) target.removeAttribute("style");
+          else target.setAttribute("style", styleBefore);
+          chrome.runtime.sendMessage({ type: "record-activity", kind: "overlays_restored" }).catch(() => {});
+          removeBadge("link");
+        } }],
+        "review",
+      );
+      noticeCard.setAttribute("role", "status");
+    };
+    hideOnce.addEventListener("click", () => finishHide(false));
+    saveRule.addEventListener("click", async () => {
+      if (!chosenSelector || chosenIsChallenge) return;
+      saveRule.disabled = true;
+      try {
+        await saveSiteOverlayRule(chosenSelector);
+        finishHide(true);
+      } catch (error) {
+        saveRule.disabled = false;
+        label.textContent = error.message || "Could not save a rule for this site.";
+      }
+    });
+    cancel.addEventListener("click", stop);
+    document.addEventListener("mousemove", onMove, true);
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("keydown", onKey, true);
+    return true;
+  }
+
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type === "clear-site-overlay-rules") {
+      setSiteOverlayRuleStyle([]);
+      sendResponse({ ok: true });
+      return false;
+    }
     if (message?.type === "ad-protection-state") {
       setAdProtection(message.enabled === true);
       sendResponse({ ok: true });
+      return false;
+    }
+    if (message?.type === "popup-protection-state") {
+      setPopupProtection(message.enabled === true);
+      sendResponse({ ok: true });
+      return false;
+    }
+    if (message?.type === "pick-page-overlay") {
+      sendResponse({ ok: startOverlayPicker() });
       return false;
     }
     if (message?.type !== "scan-email-now") return false;
@@ -564,19 +903,92 @@
     const host = String(event.detail?.host || "an ad network").slice(0, 120);
     showNotice("link", "Blocked a known ad pop-up", `Alerter stopped a new window aimed at ${host}.`, [], [], "review");
   });
+  async function showBlockedPopupNotice(rawUrl, alreadyRecorded = false) {
+    if (!popupProtectionEnabled || window.__alerterPopupNoticeAt > Date.now() - 3000) return;
+    window.__alerterPopupNoticeAt = Date.now();
+    rawUrl = String(rawUrl || "").slice(0, 2048);
+    let url = "";
+    let destination = "a new window";
+    try {
+      if (rawUrl) {
+        const parsed = new URL(rawUrl, location.href);
+        if (/^https?:$/.test(parsed.protocol)) {
+          url = parsed.href;
+          destination = parsed.origin || destination;
+        }
+      }
+    } catch {}
+    let recorded = alreadyRecorded;
+    if (!recorded) {
+      try {
+        const response = await chrome.runtime.sendMessage({ type: "record-blocked-popup", url });
+        recorded = response?.ok === true;
+      } catch {}
+    }
+    const actions = [{ label: "Dismiss", run: () => removeBadge("link") }];
+    if (url && recorded) {
+      actions.push({ label: "Open once", primary: true, run: async () => {
+        const result = await chrome.runtime.sendMessage({ type: "open-blocked-popup", url });
+        if (result?.ok) removeBadge("link");
+        else showNotice("link", "Could not open that destination", result?.error || "Try again from the extension panel.");
+      } });
+    }
+    const card = showNotice("link", "Blocked a script pop-up", `A page tried to open ${destination} without a clear link click.`, [], actions, "review");
+    card.setAttribute("role", "alertdialog");
+  }
+  function loadPopupGuardStatus() {
+    if (window !== window.top) return;
+    chrome.runtime.sendMessage({ type: "popup-guard-state" })
+      .then((response) => {
+        if (!response?.ok) return;
+        setPopupProtection(response.enabled);
+        const blocked = (response.blocked || [])[0];
+        if (response.enabled && blocked) void showBlockedPopupNotice(blocked.url, true);
+      })
+      .catch(() => {});
+  }
+  window.addEventListener("alerter:popup-blocked", (event) => {
+    void showBlockedPopupNotice(event.detail?.url);
+  });
   loadAdProtectionState();
+  void loadSiteOverlayRules();
+  loadPopupProtectionState();
+  loadPopupGuardStatus();
+  loadRedirectGuardStatus();
   window.addEventListener("scroll", () => scheduleEmailScan(350), { capture: true, passive: true });
   queuePageLinks();
   schedulePageScan();
   installMailScanStatus();
   scheduleEmailScan();
   const observer = new MutationObserver((records) => {
-    for (const record of records) for (const node of record.addedNodes || []) if (node.nodeType === 1) queuePageLinks(node);
-    schedulePageScan();
-    installMailScanStatus();
-    scheduleEmailScan();
+    let pageContentChanged = false;
+    for (const record of records) {
+      if (record.type === "attributes") {
+        if (record.attributeName === "href") {
+          queuePageLinks(record.target);
+          pageContentChanged = true;
+        }
+        countRecognizedAdSlots(record.target, false);
+        continue;
+      }
+      pageContentChanged = true;
+      for (const node of record.addedNodes || []) if (node.nodeType === 1) {
+        queuePageLinks(node);
+        countRecognizedAdSlots(node);
+      }
+    }
+    if (pageContentChanged) {
+      schedulePageScan();
+      installMailScanStatus();
+      scheduleEmailScan();
+    }
   });
-  if (document.documentElement) observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["href"] });
+  if (document.documentElement) observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["href", "class", "id", "aria-label", "src", "data-ad-slot", "data-adunit", "data-ad-container", "data-advertisement", "data-google-query-id"],
+  });
   window.addEventListener("popstate", schedulePageScan);
   window.addEventListener("hashchange", schedulePageScan);
 })();

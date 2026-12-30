@@ -1,2 +1,10 @@
 [global]
 developmentMode = false
+
+[theme]
+base = "light"
+primaryColor = "#d2ad20"
+backgroundColor = "#f3f6fb"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#18202b"
+font = "sans serif"

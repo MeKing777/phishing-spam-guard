@@ -1,4 +1,4 @@
-if (typeof importScripts === "function") importScripts("analyzer.js", "threat-intel.js");
+if (typeof importScripts === "function") importScripts("analyzer.js", "threat-intel.js", "site-scope.js", "navigation-background.js");
 
 function broadcastAdProtection(enabled) {
   try {
@@ -63,6 +63,8 @@ function notifyThreat(message, sendResponse) {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
+  const navigationResponse = handleNavigationGuardMessage(message, sender, sendResponse);
+  if (navigationResponse !== undefined) return navigationResponse;
   if (message?.type === "notify-threat") return notifyThreat(message, sendResponse);
   if (message?.type === "ad-blocker-status") {
     chrome.declarativeNetRequest.getEnabledRulesets()
@@ -93,7 +95,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     if (message?.type === "analyze-url") {
       addThreatIntel(self.AlerterAnalyzer.analyzeUrl(message.url || ""))
-        .then((result) => sendResponse({ ok: true, result }))
+        .then((result) => {
+          recordAnalysisActivity(message.type, result, sender?.tab?.url || "");
+          sendResponse({ ok: true, result });
+        })
         .catch((error) => sendResponse({ ok: false, error: error.message || "Alerter could not finish this check." }));
       return true;
     }
@@ -101,7 +106,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const urls = Array.isArray(message.urls) ? message.urls.slice(0, 100) : [];
       Promise.all(urls.filter((url) => String(url || "").trim()).map((url) =>
         addThreatIntel(self.AlerterAnalyzer.analyzeUrl(url))))
-        .then((result) => sendResponse({ ok: true, result }))
+        .then((result) => {
+          recordAnalysisActivity(message.type, result, sender?.tab?.url || "");
+          sendResponse({ ok: true, result });
+        })
         .catch((error) => sendResponse({ ok: false, error: error.message || "Alerter could not finish this check." }));
       return true;
     }
@@ -124,7 +132,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         result.signals.push(`Contains ${suspicious.length} link destination(s) with URL warning signs (highest score: ${strongest}/100)`);
       }
       addEmailThreatIntel(result)
-        .then((enriched) => sendResponse({ ok: true, result: enriched }))
+        .then((enriched) => {
+          recordAnalysisActivity(message.type, enriched, sender?.tab?.url || "");
+          sendResponse({ ok: true, result: enriched });
+        })
         .catch((error) => sendResponse({ ok: false, error: error.message || "Alerter could not finish this check." }));
       return true;
     }

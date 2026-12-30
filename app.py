@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from html import escape
 
 import streamlit as st
+import pandas as pd
 
+from src.activity_store import clear_activity, read_activity, record_activity
 from src.analyzer import analyze_email, analyze_url
 from src.gmail_client import connect_gmail, disconnect_gmail, fetch_inbox, move_to_spam, move_to_trash
 from src.ml_detector import assess_phishing, phishing_package_installed
@@ -23,12 +25,12 @@ st.markdown(
     """
 <style>
 :root {
-  --ink: #172033;
-  --muted: #667085;
-  --line: #e6eaf0;
+  --ink: #18202b;
+  --muted: #697386;
+  --line: #dce3ed;
   --surface: #ffffff;
-  --canvas: #f4f7fb;
-  --blue: #2563eb;
+  --canvas: #f3f6fb;
+  --blue: #d2ad20;
   --green: #16845b;
   --amber: #b76e00;
   --red: #c43b43;
@@ -45,28 +47,28 @@ h1 { font-size: 2rem !important; }
 h2 { font-size: 1.35rem !important; }
 p, label, [data-testid="stCaptionContainer"] { color: var(--muted); }
 div.stButton > button {
-  border-radius: 11px; border: 1px solid #dce3ed; color: var(--ink);
+  border-radius: 11px; border: 1px solid #d8dfeb; color: var(--ink);
   background: #fff; min-height: 2.7rem; font-weight: 600; transition: .15s ease;
 }
-div.stButton > button:hover { border-color: #9ab8f7; color: #1749b5; }
-div.stButton > button[kind="primary"] { background: var(--blue); border-color: var(--blue); color: #fff; }
-div.stButton > button[kind="primary"]:hover { background: #1d4ed8; color: #fff; }
+div.stButton > button:hover { border-color: #d7bf4c; color: #32302a; }
+div.stButton > button[kind="primary"] { background: #f2d84a; border-color: #d6bb36; color: #1c2028; }
+div.stButton > button[kind="primary"]:hover { background: #e9cd3f; border-color: #c9ad2e; color: #171b22; }
 div[data-testid="stTextInput"] input, div[data-testid="stTextArea"] textarea {
-  border-radius: 10px; border-color: #dce3ed; background: #fff; color: var(--ink);
+  border-radius: 10px; border-color: #d8dfeb; background: #fff; color: var(--ink);
 }
 div[data-testid="stSlider"] [data-baseweb="slider"] { padding-top: .5rem; }
 div[data-testid="stExpander"] { border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .brand-lockup { display:flex; align-items:center; gap:11px; padding:4px 8px 20px; }
-.brand-mark { width:38px; height:38px; display:grid; place-items:center; background:#eaf1ff; border-radius:12px; font-size:20px; }
+.brand-mark { width:38px; height:38px; display:grid; place-items:center; background:#fff1ad; border-radius:12px; font-size:20px; }
 .brand-name { color:var(--ink); font-size:15px; font-weight:750; line-height:1.2; }
 .brand-caption { color:var(--muted); font-size:11px; margin-top:3px; }
-.hero { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:28px 30px; border-radius:20px; color:#fff; background:linear-gradient(115deg,#172b4d 0%,#194a78 64%,#2368a3 100%); box-shadow:0 10px 28px rgba(30,65,110,.14); margin-bottom:22px; }
+.hero { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:28px 30px; border-radius:20px; color:#fff; background:linear-gradient(115deg,#171d26 0%,#252e3a 68%,#343a43 100%); box-shadow:0 10px 28px rgba(23,29,38,.15); margin-bottom:22px; }
 .hero h1 { color:#fff !important; margin:0 0 8px; font-size:26px !important; }
-.hero p { color:#d8e5f6; margin:0; max-width:650px; line-height:1.55; }
+.hero p { color:#d7dce5; margin:0; max-width:650px; line-height:1.55; }
 .hero-badge { white-space:nowrap; border:1px solid rgba(255,255,255,.25); background:rgba(255,255,255,.1); border-radius:999px; padding:9px 13px; color:#eef5ff; font-size:12px; font-weight:650; }
 .metric-card { min-height:142px; padding:18px; background:var(--surface); border:1px solid var(--line); border-radius:15px; box-shadow:0 3px 12px rgba(16,24,40,.035); }
 .metric-top { display:flex; align-items:center; justify-content:space-between; color:var(--muted); font-size:12px; font-weight:600; }
-.metric-icon { width:34px; height:34px; display:grid; place-items:center; border-radius:10px; background:#f0f4ff; font-size:17px; }
+.metric-icon { width:34px; height:34px; display:grid; place-items:center; border-radius:10px; background:#fff3bf; font-size:17px; }
 .metric-value { margin-top:12px; color:var(--ink); font-size:27px; font-weight:760; line-height:1.1; }
 .metric-note { margin-top:7px; color:var(--muted); font-size:11px; line-height:1.35; }
 .section-heading { margin:27px 0 12px; color:var(--ink); font-size:16px; font-weight:720; }
@@ -80,13 +82,27 @@ div[data-testid="stExpander"] { border: 1px solid var(--line); border-radius: 12
 .status-pill { padding:5px 9px; border-radius:999px; white-space:nowrap; font-size:10px; font-weight:700; }
 .pill-green { color:#116847; background:#e7f6ef; }
 .pill-amber { color:#8b5700; background:#fff3d8; }
-.pill-blue { color:#2357b7; background:#eaf1ff; }
+.pill-blue { color:#725f13; background:#fff3bf; }
 .empty-state { padding:22px; border:1px dashed #d5deea; border-radius:13px; background:#fbfcfe; color:var(--muted); font-size:13px; line-height:1.55; }
 .risk-high { color:#a72d36; background:#fff0f0; border:1px solid #f7d7d9; padding:12px 14px; border-radius:11px; font-weight:700; }
 .risk-review { color:#8b5700; background:#fff7e7; border:1px solid #f2e1b8; padding:12px 14px; border-radius:11px; font-weight:700; }
 .risk-low { color:#116847; background:#eaf7f0; border:1px solid #d5eddf; padding:12px 14px; border-radius:11px; font-weight:700; }
 .page-subtitle { color:var(--muted); margin-top:-8px; margin-bottom:22px; }
 .footer-note { color:#8993a4; font-size:11px; padding-top:18px; }
+.hero-kicker { color:#f4dc78; font-size:10px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; }
+.hero-badge { padding:8px 11px; border:1px solid rgba(242,216,74,.45); border-radius:999px; color:#f8e9a0; background:rgba(242,216,74,.1); font-size:10px; font-weight:700; letter-spacing:.04em; white-space:nowrap; }
+.site-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+.site-row { min-width:0; padding:13px 14px; border:1px solid var(--line); border-radius:13px; background:#fff; box-shadow:0 2px 9px rgba(16,24,40,.025); }
+.site-row-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.site-domain { overflow:hidden; color:var(--ink); font-size:12px; font-weight:750; text-overflow:ellipsis; white-space:nowrap; }
+.site-last { flex:none; color:#8993a4; font-size:10px; }
+.site-signals { display:flex; flex-wrap:wrap; gap:5px; margin-top:9px; }
+.site-signal { padding:3px 7px; border:1px solid #e5eaf2; border-radius:999px; color:#57657a; background:#f8fafd; font-size:9px; font-weight:650; }
+.site-signal.ad { border-color:#d7eadd; color:#246447; background:#f1faf4; }
+.site-signal.risk { border-color:#f1d7da; color:#a8333b; background:#fff4f4; }
+.site-empty { padding:24px; border:1px dashed #d5deea; border-radius:13px; color:var(--muted); background:#fbfcfe; text-align:center; font-size:12px; }
+.activity-meta { margin:-4px 0 12px; color:var(--muted); font-size:11px; }
+div[data-testid="stDataFrame"] { border:1px solid var(--line); border-radius:12px; overflow:hidden; }
 @media (max-width: 800px) {
   section.main > div.block-container { padding: 1.1rem 1rem 2rem; }
   .hero { align-items:flex-start; flex-direction:column; padding:22px; border-radius:16px; }
@@ -95,6 +111,7 @@ div[data-testid="stExpander"] { border: 1px solid var(--line); border-radius: 12
   div[data-testid="stHorizontalBlock"] { flex-wrap:wrap; gap:.65rem; }
   div[data-testid="column"] { min-width:calc(50% - .4rem) !important; flex:1 1 calc(50% - .4rem) !important; }
   div.stButton > button { width:100%; min-height:2.9rem; }
+  .site-list { grid-template-columns:1fr; }
 }
 @media (max-width: 520px) {
   section.main > div.block-container { padding: .8rem .75rem 1.5rem; }
@@ -119,6 +136,37 @@ def log_activity(title: str, detail: str) -> None:
     del events[8:]
 
 
+def record_email_activity(results: dict | list[dict]) -> None:
+    items = results if isinstance(results, list) else [results]
+    counts = {"emails_scanned": len(items)}
+    counts["phishing_emails_flagged"] = sum(
+        "phishing" in str(item.get("category", "")).lower() for item in items
+    )
+    counts["spam_emails_flagged"] = sum(
+        "spam" in str(item.get("category", "")).lower() for item in items
+    )
+    counts["high_risk_emails"] = sum(item.get("risk_level") == "High" for item in items)
+    counts["urls_scanned"] = sum(len(item.get("urls", [])) for item in items)
+    counts["risky_urls_flagged"] = sum(
+        1 for item in items for link in item.get("urls", [])
+        if link.get("risk_level") in {"High", "Review"}
+    )
+    try:
+        record_activity(counts)
+    except Exception:
+        pass
+
+
+def record_link_activity(result: dict) -> None:
+    counts = {"urls_scanned": 1}
+    if result.get("risk_level") in {"High", "Review"}:
+        counts["risky_urls_flagged"] = 1
+    try:
+        record_activity(counts)
+    except Exception:
+        pass
+
+
 def metric_card(icon: str, label: str, value: str | int, note: str) -> None:
     st.markdown(
         f"""<div class="metric-card"><div class="metric-top"><span>{escape(label)}</span><span class="metric-icon">{icon}</span></div>
@@ -136,8 +184,12 @@ def status_row(name: str, copy: str, status: str, pill_class: str) -> None:
 
 
 def page_header(title: str, subtitle: str) -> None:
-    st.markdown(f"# {title}")
-    st.markdown(f'<div class="page-subtitle">{escape(subtitle)}</div>', unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="hero"><div><div class="hero-kicker">Alerter · Security center</div>'
+        f'<h1>{escape(title)}</h1><p>{escape(subtitle)}</p></div>'
+        f'<div class="hero-badge">LOCAL ANALYSIS</div></div>',
+        unsafe_allow_html=True,
+    )
 
 
 def show_email_result(result: dict) -> None:
@@ -228,7 +280,7 @@ with st.sidebar:
     )
     st.radio(
         "Workspace",
-        ["Overview", "Gmail inbox", "Email scanner", "Link scanner", "Settings"],
+        ["Overview", "Gmail inbox", "Email scanner", "Link scanner", "Security activity", "Settings"],
         key="navigation",
         label_visibility="collapsed",
     )
@@ -340,6 +392,7 @@ elif current_page == "Gmail inbox":
                 st.session_state.emails_scanned += len(results)
                 high_count = sum(item["result"]["risk_level"] == "High" for item in results)
                 st.session_state.high_risk_found += high_count
+                record_email_activity([item["result"] for item in results])
                 st.session_state.inbox_scan_done = True
                 log_activity("Gmail inbox scan", f"Reviewed {len(results)} messages · {high_count} high risk")
             except Exception as exc:
@@ -363,6 +416,10 @@ elif current_page == "Gmail inbox":
                             except Exception as exc:
                                 st.error(f"Could not move this message to Spam: {exc}")
                             else:
+                                try:
+                                    record_activity({"emails_moved_to_spam": 1})
+                                except Exception:
+                                    pass
                                 st.session_state.inbox_results = [row for row in st.session_state.inbox_results if row["message"]["id"] != message["id"]]
                                 log_activity("Message moved to Spam", "You chose to move a message from the inbox.")
                                 st.rerun()
@@ -373,6 +430,10 @@ elif current_page == "Gmail inbox":
                             except Exception as exc:
                                 st.error(f"Could not move this message to Trash: {exc}")
                             else:
+                                try:
+                                    record_activity({"emails_moved_to_trash": 1})
+                                except Exception:
+                                    pass
                                 st.session_state.inbox_results = [row for row in st.session_state.inbox_results if row["message"]["id"] != message["id"]]
                                 log_activity("Message moved to Trash", "You chose to move a message from the inbox.")
                                 st.rerun()
@@ -419,6 +480,7 @@ elif current_page == "Email scanner":
                 st.session_state.emails_scanned += 1
                 if result["risk_level"] == "High":
                     st.session_state.high_risk_found += 1
+                record_email_activity(result)
                 log_activity("Email text check", f"Result: {result['risk_level']} risk · {result['risk_score']}/100")
 
     saved_analysis = st.session_state.get("pasted_analysis")
@@ -445,6 +507,7 @@ elif current_page == "Link scanner":
                         result["ml_assessment"] = assess_phishing(url.strip(), model_type="url")
                 st.session_state.link_analysis = {"url": url, "result": result}
                 st.session_state.links_checked += 1
+                record_link_activity(result)
                 log_activity("Link check", f"Result: {result['risk_level']} risk · {result['risk_score']}/100")
 
     saved_link = st.session_state.get("link_analysis")
@@ -463,6 +526,128 @@ elif current_page == "Link scanner":
             if "ml_assessment" in result:
                 show_ml_assessment(result["ml_assessment"])
             st.caption("A Low score is not proof that a website is safe.")
+
+elif current_page == "Security activity":
+    page_header("Security activity", "Review protection totals and domain-level activity observed by the local Alerter extension.")
+    activity = read_activity()
+    selected_range = st.radio(
+        "Date range", ["7 days", "30 days", "90 days", "All time"],
+        horizontal=True, key="activity_range",
+    )
+    if selected_range == "All time":
+        totals = activity.get("lifetime", {})
+    else:
+        period = int(selected_range.split()[0])
+        cutoff = date.today() - timedelta(days=period - 1)
+        totals = {}
+        for day, values in activity.get("days", {}).items():
+            if day < cutoff.isoformat():
+                continue
+            for kind, count in values.items():
+                totals[kind] = totals.get(kind, 0) + int(count)
+
+    st.subheader("Emails and links")
+    row = st.columns(4, gap="medium")
+    with row[0]: metric_card("✉️", "Emails scanned", totals.get("emails_scanned", 0), "Visible mail scans and text checks")
+    with row[1]: metric_card("🎣", "Phishing findings", totals.get("phishing_emails_flagged", 0), "Each scan result; repeat scans count again")
+    with row[2]: metric_card("📨", "Spam findings", totals.get("spam_emails_flagged", 0), "Each scan result; repeat scans count again")
+    with row[3]: metric_card("🔗", "URLs checked", totals.get("urls_scanned", 0), "Includes links found in scanned email")
+
+    st.subheader("Protection events")
+    row = st.columns(4, gap="medium")
+    with row[0]: metric_card("⚠️", "Risky URLs flagged", totals.get("risky_urls_flagged", 0), "Review and High risk results")
+    with row[1]: metric_card("🧩", "Ad-like slots hidden", totals.get("ad_slots_hidden", 0), "Recognized page elements hidden by Alerter")
+    with row[2]: metric_card("🚫", "Ad pop-ups stopped", totals.get("ad_popups_blocked", 0), "Known ad-network script pop-ups")
+    with row[3]: metric_card("🪟", "Deceptive pop-ups stopped", totals.get("deceptive_popups_blocked", 0), "Script pop-ups without a clear link action")
+
+    st.subheader("Actions and overrides")
+    row = st.columns(4, gap="medium")
+    with row[0]: metric_card("↩️", "Redirects reversed", totals.get("redirects_reversed", 0), "Cross-site non-link click jumps")
+    with row[1]: metric_card("✅", "Open once choices", totals.get("user_overrides", 0), "Warnings you chose to override")
+    with row[2]: metric_card("📥", "Moved to Spam", totals.get("emails_moved_to_spam", 0), "Actions you chose in Gmail")
+    with row[3]: metric_card("🗑️", "Moved to Trash", totals.get("emails_moved_to_trash", 0), "Actions you chose in Gmail")
+
+    site_period = 90 if selected_range == "All time" else int(selected_range.split()[0])
+    site_cutoff = (date.today() - timedelta(days=site_period - 1)).isoformat()
+    site_totals: dict[str, dict[str, int | str]] = {}
+    for day, sites in activity.get("site_days", {}).items():
+        if day < site_cutoff:
+            continue
+        for host, values in sites.items():
+            item = site_totals.setdefault(host, {
+                "Site": host, "Last seen": day, "Visits": 0, "Ad slots hidden": 0,
+                "Ad pop-ups stopped": 0, "Risky pages flagged": 0, "Risky links on page": 0,
+                "Links flagged as phishing": 0, "Domain phishing-list matches": 0,
+                "Overlay hide actions": 0, "Overlay undos": 0,
+            })
+            item["Last seen"] = max(str(item["Last seen"]), day)
+            item["Visits"] += int(values.get("site_visits", 0))
+            item["Ad slots hidden"] += int(values.get("ad_slots_hidden", 0))
+            item["Ad pop-ups stopped"] += int(values.get("ad_popups_blocked", 0))
+            item["Risky pages flagged"] += int(values.get("risky_sites_flagged", 0))
+            item["Risky links on page"] += int(values.get("risky_links_found", 0))
+            item["Links flagged as phishing"] += int(values.get("phishing_links_found", 0))
+            item["Domain phishing-list matches"] += int(values.get("phishing_sites_flagged", 0))
+            item["Overlay hide actions"] += int(values.get("overlays_hidden", 0))
+            item["Overlay undos"] += int(values.get("overlays_restored", 0))
+    st.subheader(f"Recent sites · last {site_period} days")
+    if site_totals:
+        site_rows = sorted(site_totals.values(), key=lambda item: str(item["Last seen"]), reverse=True)
+        site_filter = st.text_input("Filter sites by domain", key="site_activity_filter").strip().lower()
+        if site_filter:
+            site_rows = [item for item in site_rows if site_filter in str(item["Site"]).lower()]
+        if site_rows:
+            cards = []
+            for item in site_rows[:30]:
+                signals = [
+                    ("Visits", item["Visits"], "visit"),
+                    ("Ad slots hidden", item["Ad slots hidden"], "ad"),
+                    ("Ad pop-ups stopped", item["Ad pop-ups stopped"], "ad"),
+                    ("Risky pages", item["Risky pages flagged"], "risk"),
+                    ("Risky links on page", item["Risky links on page"], "risk"),
+                    ("Links flagged as phishing", item["Links flagged as phishing"], "risk"),
+                    ("Domain matched phishing list", item["Domain phishing-list matches"], "risk"),
+                    ("Overlay hide actions", item["Overlay hide actions"], ""),
+                    ("Overlay undos", item["Overlay undos"], ""),
+                ]
+                chips = "".join(
+                    f'<span class="site-signal {tone}">{int(count)} {escape(label)}</span>'
+                    for label, count, tone in signals if int(count) > 0
+                )
+                cards.append(
+                    f'<article class="site-row"><div class="site-row-head">'
+                    f'<div class="site-domain">{escape(str(item["Site"]))}</div>'
+                    f'<div class="site-last">Last seen {escape(str(item["Last seen"]))}</div></div>'
+                    f'<div class="site-signals">{chips}</div></article>'
+                )
+            st.markdown(f'<div class="site-list">{"".join(cards)}</div>', unsafe_allow_html=True)
+            if len(site_rows) > 30:
+                st.caption(f"Showing the 30 most recent matches out of {len(site_rows)} domains.")
+        else:
+            st.markdown('<div class="site-empty">No recent domains match that filter.</div>', unsafe_allow_html=True)
+    else:
+        st.caption("No domain-level site activity has synced yet. Open a site in the Alerter browser extension to begin.")
+    st.caption("Site history stores domains only, not full page addresses. It shows what Alerter observed: visits, recognized ad elements hidden, risky pages or links flagged, phishing-list matches, and overlays you chose to hide. No ad entry does not prove that a site showed no ads; packaged browsers don’t expose exact network ad requests, and site-delivered ads may remain.")
+
+    st.caption("Counts are local activity reports, not audited network telemetry. Extension events can reach this database only while the local checker is running. Its browser dashboard retains totals, but failed or offline syncs do not backfill here.")
+    st.caption("Email counts cover messages this app or extension actually scanned, not every message received. Alerter flags email and only moves it when you choose an action. Exact network ad-request block totals are unavailable in packaged browsers; ad-like page slots and known ad pop-ups are counted separately.")
+    daily_rows = []
+    for offset in range(13, -1, -1):
+        day = date.today() - timedelta(days=offset)
+        values = activity.get("days", {}).get(day.isoformat(), {})
+        daily_rows.append({
+            "Day": day,
+            "Emails scanned": int(values.get("emails_scanned", 0)),
+            "Phishing findings": int(values.get("phishing_emails_flagged", 0)),
+        })
+    st.markdown("#### Last 14 days")
+    st.bar_chart(pd.DataFrame(daily_rows).set_index("Day"), use_container_width=True)
+    with st.expander("Privacy and retention"):
+        st.write("Daily aggregate counts and domain-only site activity are saved in a local SQLite file. Full page addresses, query strings, email text, sender details, and individual scan results are not stored. Site history and daily rows older than 90 days are removed when new activity is recorded.")
+        if st.button("Clear this dashboard's local totals", key="clear_activity"):
+            clear_activity()
+            st.success("Local activity totals cleared.")
+            st.rerun()
 
 elif current_page == "Settings":
     page_header("Settings & connections", "Connect services and configure optional local analysis.")

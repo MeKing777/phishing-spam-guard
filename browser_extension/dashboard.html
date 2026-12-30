@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Alerter · Security activity</title>
+    <style>
+      :root {
+        font: 15px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        color: #18202b; background: #f3f6fb;
+        --ink: #18202b; --muted: #697386; --line: #dce3ed; --blue: #e0bf39;
+        --navy: #171d26; --red: #b93645; --green: #187550; --gold: #c3a019;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-width: 320px; background: #f3f6fb; }
+      main { width: min(1200px, 100% - 40px); margin: 0 auto; padding: 30px 0 52px; }
+      .hero { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 25px 28px; margin-bottom: 18px; border-radius: 20px; color: #fff; background: linear-gradient(115deg, #171d26, #28313d 72%, #343a43); box-shadow: 0 14px 30px #17202c1c; }
+      .hero-brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+      .brand-icon { width: 48px; height: 48px; display: grid; place-items: center; flex: none; border-radius: 15px; background: #f2d84a; color: #171d26; font-size: 24px; box-shadow: 0 5px 14px #0003; }
+      .eyebrow { color: #f4dc78; font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+      h1 { margin: 3px 0 2px; color: #fff; font-size: 27px; line-height: 1.2; letter-spacing: -.035em; }
+      .hero-copy { margin: 0; color: #d7dce5; font-size: 12px; }
+      .ranges { display: flex; flex: none; gap: 4px; padding: 4px; border: 1px solid #ffffff2a; border-radius: 12px; background: #ffffff12; }
+      button { min-height: 36px; padding: 7px 11px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: inherit; font: 650 11px system-ui, sans-serif; cursor: pointer; transition: .15s ease; }
+      .ranges button { color: #d7dce5; }
+      .ranges button:hover { background: #ffffff17; color: #fff; }
+      .ranges button[aria-pressed="true"] { background: #f2d84a; color: #20232a; box-shadow: 0 2px 6px #0b1e3828; }
+      button:focus-visible, input:focus-visible { outline: 3px solid #d3aa17; outline-offset: 2px; }
+      .privacy { display: flex; align-items: flex-start; gap: 11px; padding: 13px 15px; margin-bottom: 23px; border: 1px solid #d5e8dc; border-radius: 13px; background: #f1faf4; color: #315b46; font-size: 11px; }
+      .privacy-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 8px; background: #e1f3e8; font-size: 13px; }
+      .privacy strong { display: block; margin-bottom: 2px; color: #174a34; font-size: 11px; }
+      .section { margin-top: 23px; }
+      .section-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin: 0 0 11px; }
+      .section-kicker { color: #728097; font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+      h2 { margin: 2px 0 0; color: var(--ink); font-size: 17px; line-height: 1.25; letter-spacing: -.02em; }
+      .range-label { color: #748197; font-size: 11px; font-weight: 650; }
+      .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
+      .card { min-width: 0; padding: 15px 16px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 3px 12px #182b4810; }
+      .card.primary { min-height: 122px; }
+      .card.secondary { min-height: 101px; }
+      .card-top { display: flex; align-items: center; gap: 9px; }
+      .card-icon { display: grid; place-items: center; flex: none; width: 29px; height: 29px; border-radius: 9px; background: #fff3bf; font-size: 14px; }
+      .card.risk .card-icon { background: #fff0f1; }
+      .card-label { overflow: hidden; color: #57657a; font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .card-value { margin-top: 12px; color: var(--ink); font-size: 27px; font-weight: 780; line-height: 1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+      .card.secondary .card-value { margin-top: 10px; font-size: 22px; }
+      .card-note { margin-top: 6px; color: #8490a2; font-size: 10px; line-height: 1.35; }
+      .card.risk .card-value { color: var(--red); }
+      .card.good .card-value { color: var(--green); }
+      .site-tools { margin: 0 0 9px; }
+      .site-filter { width: min(360px, 100%); min-height: 38px; padding: 8px 12px; border: 1px solid #d8dfeb; border-radius: 10px; background: #fff; color: var(--ink); font: 12px system-ui, sans-serif; box-shadow: 0 2px 5px #182b4808; }
+      .site-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+      .site-card { min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 2px 8px #182b4808; }
+      .site-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      .site-host { overflow: hidden; color: #20324e; font-size: 12px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+      .site-seen { flex: none; color: #8a95a7; font-size: 9px; }
+      .site-events { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+      .site-event { padding: 3px 7px; border: 1px solid #e6eaf0; border-radius: 999px; background: #f7f9fc; color: #58667a; font-size: 9px; font-weight: 650; }
+      .site-event.risk { border-color: #f3d9dc; background: #fff4f4; color: #a8333b; }
+      .site-event.ad { border-color: #d8ebdf; background: #f2faf5; color: #246447; }
+      .site-empty, .empty-chart { padding: 22px; border: 1px dashed #d6deea; border-radius: 12px; background: #fbfcfe; color: var(--muted); font-size: 12px; text-align: center; }
+      .note { margin: 9px 0 0; color: #818da0; font-size: 10px; line-height: 1.5; }
+      .lower-grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 12px; margin-top: 22px; }
+      .panel { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 3px 12px #182b4810; }
+      .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+      .panel-title { color: var(--ink); font-size: 13px; font-weight: 750; }
+      .panel-caption { color: #8893a3; font-size: 9px; }
+      .legend { display: flex; gap: 11px; color: #788497; font-size: 9px; }
+      .legend span { display: flex; align-items: center; gap: 5px; }
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: #d3b12c; }
+      .dot.risk { background: #dc6974; }
+      .chart { display: grid; gap: 7px; }
+      .chart-row { display: grid; grid-template-columns: 43px 1fr 28px; align-items: center; gap: 9px; }
+      .chart-day { color: #758197; font-size: 9px; }
+      .bars { display: grid; gap: 3px; }
+      .bar-track { height: 6px; overflow: hidden; border-radius: 5px; background: #edf1f7; }
+      .bar-fill { height: 100%; border-radius: inherit; background: #d8ba3b; }
+      .bar-fill.risk { background: #dc6974; }
+      .chart-count { color: #8792a3; text-align: right; font-size: 9px; font-variant-numeric: tabular-nums; }
+      .status-grid { display: grid; gap: 7px; }
+      .status-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 11px; border: 1px solid #edf0f4; border-radius: 10px; background: #fbfcfe; }
+      .status-name { color: #3a485e; font-size: 10px; font-weight: 700; }
+      .status-help { margin-top: 2px; color: #8993a4; font-size: 9px; line-height: 1.35; }
+      .status-value { flex: none; color: #7b8798; font-size: 9px; font-weight: 750; }
+      .status-value.pill { display: inline-flex; align-items: center; gap: 5px; }
+      .pill:before { width: 7px; height: 7px; border-radius: 50%; background: #9aa4b2; content: ""; }
+      .pill.on { color: #176d4a; }
+      .pill.on:before { background: #27a36b; box-shadow: 0 0 0 3px #e7f6ed; }
+      .foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 22px; padding-top: 13px; border-top: 1px solid #e3e8f0; color: #7d899b; font-size: 10px; }
+      .foot button { min-height: 32px; padding: 6px 10px; border-color: #ead8da; background: #fff; color: #9b3a42; }
+      .foot button:hover { border-color: #d8a7ac; background: #fff5f5; }
+      @media (max-width: 850px) { main { width: min(100% - 28px, 1200px); padding-top: 20px; } .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .lower-grid { grid-template-columns: 1fr; } }
+      @media (max-width: 560px) { main { width: min(100% - 20px, 1200px); padding-top: 10px; } .hero { align-items: flex-start; flex-direction: column; gap: 17px; padding: 18px; border-radius: 16px; } .hero-brand { align-items: flex-start; } .brand-icon { width: 40px; height: 40px; border-radius: 12px; font-size: 20px; } h1 { font-size: 23px; } .ranges { width: 100%; } .ranges button { flex: 1; padding-inline: 5px; } .privacy { padding: 11px; font-size: 10px; } .section { margin-top: 19px; } .grid { gap: 8px; } .card { padding: 12px; } .card.primary { min-height: 110px; } .card.secondary { min-height: 92px; } .card-value { font-size: 24px; } .card.secondary .card-value { font-size: 20px; } .site-list { grid-template-columns: 1fr; } .site-seen { max-width: 42%; overflow: hidden; text-overflow: ellipsis; } .panel { padding: 13px; } .foot { align-items: flex-start; flex-direction: column; } }
+      @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header class="hero">
+        <div class="hero-brand">
+          <div class="brand-icon" aria-hidden="true">🛡️</div>
+          <div><div class="eyebrow">Alerter · Local protection</div><h1>Security activity</h1><p class="hero-copy">A clear view of the sites and threats Alerter observed.</p></div>
+        </div>
+        <nav class="ranges" aria-label="Activity date range">
+          <button type="button" data-range="7" aria-pressed="true">7 days</button>
+          <button type="button" data-range="30" aria-pressed="false">30 days</button>
+          <button type="button" data-range="90" aria-pressed="false">90 days</button>
+          <button type="button" data-range="all" aria-pressed="false">All time</button>
+        </nav>
+      </header>
+
+      <section class="privacy" aria-label="Privacy note">
+        <div class="privacy-icon" aria-hidden="true">🔒</div>
+        <div><strong>Site history stays local</strong>This dashboard stores up to 300 site domains and aggregate events for up to 90 days, not full page addresses or query strings. Email text, senders, and individual scan results are not saved. Email counts cover visible messages Alerter scanned; repeated scans count again. Exact network ad-request totals are unavailable.</div>
+      </section>
+
+      <section class="section" aria-labelledby="overview-title">
+        <div class="section-head"><div><div class="section-kicker">Overview</div><h2 id="overview-title">At a glance</h2></div><span id="range-label" class="range-label"></span></div>
+        <section id="key-metrics" class="grid" aria-live="polite"></section>
+      </section>
+
+      <section class="section" aria-labelledby="sites-title">
+        <div class="section-head"><div><div class="section-kicker">Browsing</div><h2 id="sites-title">Recent sites</h2></div><span class="range-label">Domains only · 90 days</span></div>
+        <div class="site-tools"><input id="site-filter" class="site-filter" type="search" placeholder="Filter by domain" aria-label="Filter recent site domains"></div>
+        <section id="site-list" class="site-list" aria-live="polite"></section>
+        <p class="note">No ad entry doesn’t prove a site showed no ads. Packaged browsers don’t expose exact network requests; this view counts elements and pop-ups Alerter recognized, plus overlays you hid.</p>
+      </section>
+
+      <div class="lower-grid">
+        <section class="panel" aria-labelledby="activity-title">
+          <div class="panel-head"><div><div class="section-kicker">Trend</div><div id="activity-title" class="panel-title">Email checks</div></div><div class="legend"><span><i class="dot"></i>Scanned</span><span><i class="dot risk"></i>Phishing</span></div></div>
+          <div id="chart" class="chart"></div>
+        </section>
+
+        <section class="panel" aria-labelledby="status-title">
+          <div class="panel-head"><div><div class="section-kicker">Live configuration</div><div id="status-title" class="panel-title">Protection status</div></div></div>
+          <section id="statuses" class="status-grid"></section>
+        </section>
+      </div>
+
+      <section class="section" aria-labelledby="details-title">
+        <div class="section-head"><div><div class="section-kicker">Details</div><h2 id="details-title">More activity</h2></div></div>
+        <section id="more-metrics" class="grid" aria-live="polite"></section>
+      </section>
+
+      <footer class="foot"><span id="updated">Loading local totals…</span><button id="clear" type="button">Clear activity and site history</button></footer>
+    </main>
+    <script src="dashboard.js"></script>
+  </body>
+</html>

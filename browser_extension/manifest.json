@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Alerter — Phishing & Spam Protection",
-  "version": "1.2.4",
-  "description": "Checks phishing risks, blocks common ad and pop-up requests, hides recognizable ad slots, and warns about risky sites.",
+  "version": "1.4.1",
+  "description": "Checks phishing risks, blocks script pop-ups, reverses cross-site click redirects, and blocks common ads.",
   "permissions": [
     "activeTab",
     "notifications",
     "declarativeNetRequest",
     "alarms",
-    "storage"
+    "storage",
+    "webNavigation"
   ],
   "host_permissions": [
     "http://*/*",
@@ -35,10 +36,21 @@
         "https://*/*"
       ],
       "js": [
+        "site-scope.js",
         "popup-guard.js"
       ],
       "run_at": "document_start",
       "world": "MAIN"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "navigation-guard.js"
+      ],
+      "run_at": "document_start"
     },
     {
       "matches": [

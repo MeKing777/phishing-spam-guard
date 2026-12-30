@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from src.activity_store import record_activity, record_site_activity
 from src.analyzer import analyze_email, analyze_url
 
 
@@ -100,6 +101,39 @@ def is_allowed_extension_origin(origin: str) -> bool:
     return any(pattern.fullmatch(origin) for pattern in EXTENSION_ORIGINS)
 
 
+def record_scan_activity(path: str, result: object) -> None:
+    """Save scan aggregates only; never pass message or URL fields to the store."""
+    counts: dict[str, int] = {}
+    if path == "/analyze-email" and isinstance(result, dict):
+        category = str(result.get("category", "")).lower()
+        counts["emails_scanned"] = 1
+        if "phishing" in category:
+            counts["phishing_emails_flagged"] = 1
+        if "spam" in category:
+            counts["spam_emails_flagged"] = 1
+        if result.get("risk_level") == "High":
+            counts["high_risk_emails"] = 1
+        links = result.get("urls", [])
+        if isinstance(links, list):
+            if links:
+                counts["urls_scanned"] = len(links)
+            risky = sum(item.get("risk_level") in {"High", "Review"} for item in links if isinstance(item, dict))
+            if risky:
+                counts["risky_urls_flagged"] = risky
+    elif path in {"/analyze-url", "/analyze-links"}:
+        urls = result if isinstance(result, list) else [result]
+        urls = [item for item in urls if isinstance(item, dict)]
+        if urls:
+            counts["urls_scanned"] = len(urls)
+            risky = sum(item.get("risk_level") in {"High", "Review"} for item in urls)
+            if risky:
+                counts["risky_urls_flagged"] = risky
+    try:
+        record_activity(counts)
+    except Exception:
+        pass
+
+
 class GuardHandler(BaseHTTPRequestHandler):
     server_version = "Alerter/1"
 
@@ -143,7 +177,19 @@ class GuardHandler(BaseHTTPRequestHandler):
                 self._json(413, {"error": "Request is empty or too large"})
                 return
             payload = json.loads(self.rfile.read(length))
-            if self.path == "/analyze-url":
+            if self.path == "/activity":
+                if not is_allowed_extension_origin(self.headers.get("Origin", "")):
+                    self._json(403, {"error": "Activity totals require a browser extension origin"})
+                    return
+                counts = payload.get("counts", {})
+                if not isinstance(counts, dict):
+                    raise ValueError("Activity totals are invalid")
+                record_activity(counts)
+                site = payload.get("site", "")
+                if isinstance(site, str) and site:
+                    record_site_activity(site, counts)
+                result = {"status": "ok"}
+            elif self.path == "/analyze-url":
                 url = str(payload.get("url", "")).strip()
                 if not url or len(url) > 4096:
                     raise ValueError("Enter a web address up to 4096 characters")
@@ -185,6 +231,12 @@ class GuardHandler(BaseHTTPRequestHandler):
             else:
                 self._json(404, {"error": "Not found"})
                 return
+            # The extension records its post-threat-feed result through /activity.
+            # Recording the raw API result here as well would double-count scans and
+            # miss phishing findings added by the extension's cached feed.
+            origin = self.headers.get("Origin", "")
+            if self.path in {"/analyze-url", "/analyze-links", "/analyze-email"} and not origin:
+                record_scan_activity(self.path, result)
             self._json(200, result)
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             self._json(400, {"error": str(exc)[:240]})

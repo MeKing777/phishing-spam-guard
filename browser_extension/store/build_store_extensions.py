@@ -9,7 +9,7 @@ from pathlib import Path
 STORE_ROOT = Path(__file__).resolve().parent
 EXTENSION_ROOT = STORE_ROOT.parent
 BUILD_ROOT = STORE_ROOT / "build"
-SHARED_FILES = ("content.js", "popup.html", "popup.js", "popup-guard.js")
+SHARED_FILES = ("content.js", "popup.html", "popup.js", "dashboard.html", "dashboard.js", "popup-guard.js", "navigation-guard.js", "navigation-background.js", "site-scope.js")
 
 
 def build() -> None:

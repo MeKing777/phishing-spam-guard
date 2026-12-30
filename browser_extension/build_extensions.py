@@ -18,8 +18,8 @@ ARCHIVES = {
     "firefox": ROOT / "build" / "Alerter-Firefox",
 }
 SHARED_FILES = (
-    "background.js", "content.js", "popup.html", "popup.js", "setup.html",
-    "popup-guard.js", "threat-intel.js",
+    "background.js", "content.js", "popup.html", "popup.js", "dashboard.html", "dashboard.js", "setup.html",
+    "popup-guard.js", "navigation-guard.js", "navigation-background.js", "site-scope.js", "threat-intel.js",
 )
 
 
